@@ -144,8 +144,6 @@ public class BossController : MonoBehaviour
 
     private Vector3 leftHandStartPosition;
     private Vector3 rightHandStartPosition;
-    private Transform leftHandHomeParent;
-    private Transform rightHandHomeParent;
 
     [Header("Rock Counter")]
     public int rockDamage = 40;
@@ -191,6 +189,11 @@ public class BossController : MonoBehaviour
     public TMP_Text bossNameText;
     public TMP_Text readyFightText;
 
+    [Header("Objective UI")]
+    public TMP_Text objectiveText;
+    public string phaseOneObjective = "Hancurkan Tangan";
+    public string phaseTwoObjective = "Hancurkan Kepala";
+
     public float bossNameDuration = 2f;
     public float readyDuration = 1f;
     public float fightDuration = 0.8f;
@@ -214,17 +217,8 @@ public class BossController : MonoBehaviour
     {
         Debug.Log(hand.name + " telah dikalahkan!");
 
-        // Jika tangan kiri kalah saat terlepas dari parent.
-        if (hand == leftHand && leftHandRoot != null)
-        {
-            leftHandRoot.SetParent(leftHandHomeParent, true);
-        }
-
-        // Jika tangan kanan kalah saat terlepas dari parent.
-        if (hand == rightHand && rightHandRoot != null)
-        {
-            rightHandRoot.SetParent(rightHandHomeParent, true);
-        }
+        // Tangan yang kalah sengaja dibiarkan terlepas dari boss
+        // agar bisa jatuh dan diam di tanah sebagai background.
 
         if (leftHand != null && rightHand != null &&
             leftHand.IsDefeated && rightHand.IsDefeated)
@@ -242,16 +236,10 @@ public class BossController : MonoBehaviour
         SetMouthOpen(false);
 
         if (leftHandRoot != null)
-        {
             leftHandStartPosition = leftHandRoot.localPosition;
-            leftHandHomeParent = leftHandRoot.parent;
-        }
 
         if (rightHandRoot != null)
-        {
             rightHandStartPosition = rightHandRoot.localPosition;
-            rightHandHomeParent = rightHandRoot.parent;
-        }
 
         if (headRoot != null)
             headStartPosition = headRoot.localPosition;
@@ -291,6 +279,8 @@ public class BossController : MonoBehaviour
 
         if (readyFightText != null)
             readyFightText.gameObject.SetActive(false);
+
+        UpdateObjectiveText();
 
         if (AudioManager.Instance != null)
             AudioManager.Instance.PlayBGM("Level");
@@ -406,7 +396,20 @@ public class BossController : MonoBehaviour
         yield return new WaitForSeconds(1.5f);
 
         if (!isDead)
+        {
             phase = 2;
+            UpdateObjectiveText();
+        }
+    }
+
+    void UpdateObjectiveText()
+    {
+        if (objectiveText == null)
+            return;
+
+        objectiveText.text = phase == 1
+            ? phaseOneObjective
+            : phaseTwoObjective;
     }
 
     public void EndHandRecovery(BossHand hand)
@@ -1236,7 +1239,8 @@ public class BossController : MonoBehaviour
                 MoveHandWorld(
                     leftHandRoot,
                     leftSlamTarget,
-                    handSlamDuration
+                    handSlamDuration,
+                    leftHand
                 )
             );
 
@@ -1265,7 +1269,8 @@ public class BossController : MonoBehaviour
                 MoveHandWorld(
                     rightHandRoot,
                     rightSlamTarget,
-                    handSlamDuration
+                    handSlamDuration,
+                    rightHand
                 )
             );
 
@@ -1334,6 +1339,7 @@ public class BossController : MonoBehaviour
             yield return StartCoroutine(
                 ReturnHandToParent(
                     leftHandRoot,
+                    leftHand,
                     leftOriginalParent,
                     leftOriginalLocalPosition,
                     leftOriginalLocalRotation,
@@ -1349,6 +1355,7 @@ public class BossController : MonoBehaviour
             yield return StartCoroutine(
                 ReturnHandToParent(
                     rightHandRoot,
+                    rightHand,
                     rightOriginalParent,
                     rightOriginalLocalPosition,
                     rightOriginalLocalRotation,
@@ -1427,7 +1434,8 @@ public class BossController : MonoBehaviour
     IEnumerator MoveHandWorld(
         Transform handRoot,
         Vector3 target,
-        float duration)
+        float duration,
+        BossHand hand = null)
     {
         if (handRoot == null)
             yield break;
@@ -1437,6 +1445,11 @@ public class BossController : MonoBehaviour
 
         while (timer < duration && !isDead)
         {
+            // Tangan yang sudah kalah tidak boleh digerakkan lagi
+            // oleh animasi boss.
+            if (hand != null && hand.IsDefeated)
+                yield break;
+
             float t = duration > 0f
                 ? Mathf.Clamp01(timer / duration)
                 : 1f;
@@ -1453,13 +1466,14 @@ public class BossController : MonoBehaviour
             yield return null;
         }
 
-        if (!isDead)
+        if (!isDead && (hand == null || !hand.IsDefeated))
             handRoot.position = target;
     }
 
 
     IEnumerator ReturnHandToParent(
         Transform handRoot,
+        BossHand hand,
         Transform originalParent,
         Vector3 originalLocalPosition,
         Quaternion originalLocalRotation,
@@ -1475,10 +1489,10 @@ public class BossController : MonoBehaviour
             : originalLocalPosition;
 
         yield return StartCoroutine(
-            MoveHandWorld(handRoot, returnPosition, duration)
+            MoveHandWorld(handRoot, returnPosition, duration, hand)
         );
 
-        if (isDead)
+        if (isDead || (hand != null && hand.IsDefeated))
             yield break;
 
         // Pasang kembali parent.

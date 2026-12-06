@@ -43,6 +43,15 @@ public class BossHand : MonoBehaviour
     public Transform defeatVFXSpawnPoint;
     public Vector3 defeatVFXOffset;
 
+    [Header("Defeat Fall")]
+    public float fallDuration = 0.6f;
+    public float fallRaycastDistance = 100f;
+    public float fallGroundOffset = 0f;
+    public float fallRotationAngle = 12f;
+    public int deadSortingOrder = -1;
+
+    private bool fallStarted;
+
     private Color originalColor;
     private Vector3 originalLocalPosition;
     private Vector3 originalHandRootPosition;
@@ -242,14 +251,172 @@ public class BossHand : MonoBehaviour
 
             SpawnDefeatVFX();
 
-            // Kasih efek animasi defeat di sini.
-            // gameObject.SetActive(false);
+            // Tangan jatuh ke tanah dan berubah menjadi background.
+            BeginDefeatFall();
 
             Debug.Log(name + " berhasil dikalahkan!");
 
             if (bossController != null)
                 bossController.OnHandDefeated(this);
         }
+    }
+
+    // =========================================
+    // DEFEAT FALL
+    // =========================================
+
+    void BeginDefeatFall()
+    {
+        if (fallStarted)
+            return;
+
+        fallStarted = true;
+
+        // Hentikan animasi yang masih memegang tangan.
+        if (hitRoutine != null)
+        {
+            StopCoroutine(hitRoutine);
+            hitRoutine = null;
+        }
+
+        if (recoilRoutine != null)
+        {
+            StopCoroutine(recoilRoutine);
+            recoilRoutine = null;
+        }
+
+        // Kembalikan tampilan ke sprite dan warna aslinya.
+        if (spriteRenderer != null)
+        {
+            spriteRenderer.color = originalColor;
+
+            if (currentBaseSprite != null)
+                spriteRenderer.sprite = currentBaseSprite;
+        }
+
+        StartCoroutine(FallToGroundRoutine());
+    }
+
+    IEnumerator FallToGroundRoutine()
+    {
+        // Tunggu sampai animasi slam selesai agar posisi tangan
+        // tidak berebut dengan BossController.
+        while (bossController != null &&
+               bossController.currentState == BossController.BossState.SlamAttack)
+        {
+            yield return null;
+        }
+
+        if (handRoot == null)
+            yield break;
+
+        // Lepaskan tangan dari boss agar tidak ikut bergerak.
+        handRoot.SetParent(null, true);
+
+        // Matikan semua collider agar tidak bisa diapa-apakan lagi.
+        Collider2D[] colliders =
+            handRoot.GetComponentsInChildren<Collider2D>(true);
+
+        foreach (Collider2D col in colliders)
+            col.enabled = false;
+
+        Vector3 startPosition = handRoot.position;
+        Vector3 targetPosition = GetDefeatGroundPosition(startPosition);
+
+        float direction = 1f;
+
+        if (bossController != null)
+        {
+            direction = startPosition.x <
+                        bossController.transform.position.x ? -1f : 1f;
+        }
+
+        Quaternion startRotation = handRoot.rotation;
+        Quaternion targetRotation = startRotation *
+            Quaternion.Euler(0f, 0f, direction * fallRotationAngle);
+
+        float elapsed = 0f;
+
+        while (elapsed < fallDuration)
+        {
+            elapsed += Time.deltaTime;
+
+            float t = fallDuration > 0f
+                ? Mathf.Clamp01(elapsed / fallDuration)
+                : 1f;
+
+            // Gerak dipercepat supaya terlihat seperti jatuh karena gravitasi.
+            float fallT = t * t;
+
+            handRoot.position = Vector3.Lerp(
+                startPosition,
+                targetPosition,
+                fallT
+            );
+
+            handRoot.rotation = Quaternion.Slerp(
+                startRotation,
+                targetRotation,
+                t
+            );
+
+            yield return null;
+        }
+
+        handRoot.position = targetPosition;
+        handRoot.rotation = targetRotation;
+
+        // Jadikan background: render di belakang karakter,
+        // tetapi masih di atas tanah.
+        SpriteRenderer[] renderers =
+            handRoot.GetComponentsInChildren<SpriteRenderer>(true);
+
+        foreach (SpriteRenderer renderer in renderers)
+            renderer.sortingOrder = deadSortingOrder;
+    }
+
+    Vector3 GetDefeatGroundPosition(Vector3 origin)
+    {
+        RaycastHit2D[] hits = Physics2D.RaycastAll(
+            origin,
+            Vector2.down,
+            fallRaycastDistance
+        );
+
+        System.Array.Sort(
+            hits,
+            (a, b) => a.distance.CompareTo(b.distance)
+        );
+
+        foreach (RaycastHit2D hit in hits)
+        {
+            if (hit.collider == null)
+                continue;
+
+            // Abaikan collider tangan sendiri.
+            if (handRoot != null &&
+                (hit.collider.transform == handRoot ||
+                 hit.collider.transform.IsChildOf(handRoot)))
+            {
+                continue;
+            }
+
+            if (hit.collider.CompareTag("Ground"))
+            {
+                return new Vector3(
+                    origin.x,
+                    hit.point.y + fallGroundOffset,
+                    origin.z
+                );
+            }
+        }
+
+        Debug.LogWarning(
+            name + ": Ground tidak ditemukan untuk jatuh. " +
+            "Tangan tetap di posisi sekarang."
+        );
+
+        return origin;
     }
 
     IEnumerator HitReactionRoutine()
